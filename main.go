@@ -4,16 +4,17 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 type model struct {
-	choices  []string // now just file/dir names
-	cursor   int
-	selected map[int]struct{}
-	cwd      string
+	choices  []string         // received from fileStructure()
+	cursor   int              // num derived from hovered choice
+	selected map[int]struct{} //map created my choices and selection
+	cwd      string           //current working dir
 }
 
 func initialModel() model {
@@ -21,7 +22,7 @@ func initialModel() model {
 		choices:  fileStructure("."),
 		selected: make(map[int]struct{}),
 		cwd:      ".",
-		cursor:   0,
+		cursor:   0, //cursor 0 allows ".." to always be 0
 	}
 }
 
@@ -37,12 +38,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlC:
 			return m, tea.Quit
 
-		case tea.KeyEnter:
+		case tea.KeyEnter: //on enter if ".." we want to go up a level in tree
 			name := m.choices[m.cursor]
 			if name == ".." {
 				m.cwd = filepath.Dir(m.cwd)
 			} else {
-				fullPath := filepath.Join(m.cwd, name)
+				fullPath := filepath.Join(m.cwd, name) //else explore new dir
 				fi, err := os.Stat(fullPath)
 				if err == nil && fi.IsDir() {
 					m.cwd = fullPath
@@ -52,7 +53,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cursor = 0
 			m.selected = make(map[int]struct{})
 
-		case tea.KeySpace:
+		case tea.KeySpace: //space selects a file to be modified
 			name := m.choices[m.cursor]
 			fullPath := filepath.Join(m.cwd, name)
 			fi, err := os.Stat(fullPath)
@@ -74,13 +75,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor++
 			}
 
-		case tea.KeyRunes: // printable characters only
+		case tea.KeyRunes: //"runes" aka characters
 			switch msg.String() {
 			case "q":
 				return m, tea.Quit
-			case "j":
-				if m.cursor < len(m.choices)-1 {
-					m.cursor++
+			case "e": // vi selected file
+				name := m.choices[m.cursor]
+				if name != ".." {
+					fullPath := filepath.Join(m.cwd, name)
+
+					cmd := exec.Command("vi", fullPath)
+					cmd.Stdin = os.Stdin
+					cmd.Stdout = os.Stdout
+					cmd.Stderr = os.Stderr
+
+					if err := cmd.Run(); err != nil {
+						log.Printf("failed to vi file: %v", err)
+					}
 				}
 			case "k":
 				if m.cursor > 0 {
@@ -112,7 +123,7 @@ func (m model) View() string {
 			name += "/"
 		}
 
-		s += fmt.Sprintf("%s [%s] %s\n", cursor, checked, name)
+		s += fmt.Sprintf("%s -%s %s\n", cursor, checked, name)
 	}
 
 	s += "\nPress q to quit.\n"
@@ -126,7 +137,7 @@ func fileStructure(currentDir string) []string {
 	}
 
 	var names []string
-	if currentDir != "/" {
+	if currentDir != "/" { //if current dir isn't root, add ".." to entries
 		names = append(names, "..")
 	}
 	for _, e := range entries {
@@ -138,7 +149,7 @@ func fileStructure(currentDir string) []string {
 func main() {
 	p := tea.NewProgram(initialModel())
 	if _, err := p.Run(); err != nil {
-		fmt.Printf("Alas, there's been an error: %v", err)
+		fmt.Printf("Error running project: %v", err)
 		os.Exit(1)
 	}
 }
